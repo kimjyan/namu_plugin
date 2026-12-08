@@ -1,0 +1,12 @@
+{
+  "name": "kimjyan-namu",
+  "description": "Claude Code에서 나무위키 문서를 조회하는 플러그인을 배포합니다.",
+  "owner": { "name": "kimjyan" },
+  "plugins": [
+    {
+      "name": "namu",
+      "source": "./",
+      "description": "나무위키 문서를 이미지 없이 마크다운으로 읽습니다."
+    }
+  ]
+}
