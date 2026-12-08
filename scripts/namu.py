@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Look up one NamuWiki title and print its article as Markdown."""
+import json
 import re
 import shutil
 import subprocess
@@ -185,12 +186,28 @@ def convert(html, title, url, use_canonical=False):
         return f'나무위키에서 “{title}” 문서를 찾을 수 없습니다.'
     if not body:
         return "표시할 텍스트가 없습니다.\n" + url
-    if not body.startswith("# "):
-        body = "# " + title + "\n\n" + body
-    return body + "\n\n[나무위키 원문](<" + url + ">)"
+    if body.startswith("# "):
+        heading, _, rest = body.partition("\n")
+        title, body = heading[2:].strip() or title, rest.strip()
+    return Article(title, url, body)
+
+
+class Article:
+    def __init__(self, title, url, body):
+        self.title, self.url, self.body = title, url, body
+
+    def markdown(self):
+        body = "# " + self.title + ("\n\n" + self.body if self.body else "")
+        return body + "\n\n[나무위키 원문](<" + self.url + ">)"
 
 
 def lookup(title, browser=None):
+    result = fetch(title, browser)
+    return result.markdown() if isinstance(result, Article) else result
+
+
+def fetch(title, browser=None):
+    """Return an Article, or the message to show in its place."""
     title = " ".join(CONTROL.sub("", title).split())
     if not title:
         return '사용법: /namu "제목"'
@@ -234,7 +251,16 @@ def lookup(title, browser=None):
 
 
 if __name__ == "__main__":
-    if not " ".join(sys.argv[1:]).strip():
+    args = sys.argv[1:]
+    as_json = args[:1] == ["--json"]
+    if as_json:
+        args = args[1:]
+    if not " ".join(args).strip():
         sys.exit('사용법: namu "제목" (Codex CLI 입력창에서는 !namu "제목")')
     browser = shutil.which("links") or shutil.which(str(Path.home() / ".local/bin/links"))
-    print(lookup(" ".join(sys.argv[1:]), browser))
+    if as_json:
+        result = fetch(" ".join(args), browser)
+        payload = (vars(result) if isinstance(result, Article) else {"message": result})
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        print(lookup(" ".join(args), browser))

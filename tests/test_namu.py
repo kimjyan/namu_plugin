@@ -4,7 +4,7 @@ from email.message import Message
 from urllib.error import HTTPError, URLError
 from unittest.mock import patch
 
-from scripts.namu import lookup
+from scripts.namu import Article, fetch as fetch_article, lookup
 
 
 class Response(io.BytesIO):
@@ -73,3 +73,12 @@ class NamuTests(unittest.TestCase):
     def test_empty_input(self, fetch):
         self.assertIn("사용법", lookup(" "))
         fetch.assert_not_called()
+
+    @patch("scripts.namu.urlopen")
+    def test_article_fields_for_the_pane(self, fetch):
+        fetch.return_value = Response("<article><h1>서울특별시</h1><p>본문 <a href='/w/Korea'>한국</a></p></article>")
+        article = fetch_article("서울")
+        self.assertIsInstance(article, Article)
+        self.assertEqual(article.title, "서울특별시")
+        self.assertEqual(article.url, "https://namu.wiki/w/%EC%84%9C%EC%9A%B8")
+        self.assertEqual(article.body, "본문 [한국](<https://namu.wiki/w/Korea>)")
