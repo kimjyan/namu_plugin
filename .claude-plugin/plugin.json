@@ -3,6 +3,6 @@
   "author": {"name": "kimjyan"},
   "repository": "https://github.com/kimjyan/namu_plugin",
   "network": {"hosts": ["namu.wiki"]},
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "나무위키 문서를 이미지 없이 마크다운으로 읽습니다."
 }
