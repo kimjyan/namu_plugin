@@ -1,8 +1,15 @@
 {
   "name": "namu",
-  "author": {"name": "kimjyan"},
+  "author": {
+    "name": "kimjyan"
+  },
   "repository": "https://github.com/kimjyan/namu_plugin",
-  "network": {"hosts": ["namu.wiki"]},
-  "version": "0.1.1",
-  "description": "나무위키 문서를 이미지 없이 마크다운으로 읽습니다."
+  "network": {
+    "hosts": [
+      "namu.wiki"
+    ]
+  },
+  "version": "0.2.0",
+  "description": "나무위키 문서를 이미지 없이 읽고, pane에서 링크를 따라 이동합니다.",
+  "types": "./types/index.d.ts"
 }
