@@ -20,6 +20,23 @@ curl -fsSLo namu-install.sh https://raw.githubusercontent.com/kimjyan/namu_plugi
 /namu "대한민국/역사"
 ```
 
+`-p`(또는 `--pane`)를 붙이면 문서가 채팅 옆 pane에 열리며, 본문의 링크를 따라 다른 문서로 이동할 수 있습니다. pane은 Claude Code 화면 안에 그리는 텍스트 영역으로, 웹 페이지가 아니라 같은 마크다운 변환 결과를 보여줍니다.
+
+```text
+/namu -p "서울"
+```
+
+| 조작 | 동작 |
+| --- | --- |
+| 본문 링크 클릭 (전체화면 터미널) | 해당 나무위키 문서로 이동 |
+| `l` 또는 `[ 링크 N ]` | 이 쪽의 문서 링크 목록 ↔ 본문 전환 (Tab·방향키로 고르고 Enter) |
+| `b` 또는 `[ ← 이전 문서 제목 ]` | 이전 문서로 돌아가기 |
+| `,` / `.` | 긴 문서의 이전·다음 쪽 |
+| 아래 입력란 | 제목을 입력해 바로 이동 |
+| Esc | pane 닫기 |
+
+키 단축키는 pane이 포커스를 가진 동안 동작합니다(`ctrl+x tab` 또는 클릭). 나무위키 바깥 링크와 각주는 터미널의 기본 동작대로 열립니다. `-p`를 주어도 pane을 그릴 수 없는 환경(`claude -p` 등)에서는 기존처럼 마크다운 본문을 출력합니다.
+
 Links가 로그인이나 토큰 없이 나무위키 문서를 요청합니다. 그래픽 창은 열리지 않습니다. `서울`처럼 다른 제목으로 연결되는 경우 도착한 문서의 제목과 본문을 마크다운으로 표시합니다. 문서가 없으면 터미널에 알림을 표시합니다. Links가 설치되지 않은 경우 Python HTTP 클라이언트를 사용하며, 이 환경에서는 해당 경로가 HTTP 403을 반환했습니다.
 
 ## Codex CLI에서 실행
@@ -61,5 +78,6 @@ $namu:namu "서울"
 ```sh
 claude plugin validate .
 python3 -B -m unittest discover -s tests
+claude plugin test .
 claude -p '/namu' --plugin-dir .
 ```

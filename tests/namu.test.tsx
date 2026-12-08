@@ -1,0 +1,133 @@
+import { expect, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
+
+const PANE = {
+  plugin: 'namu',
+  component: 'Pane',
+  requestId: 'namu',
+  surface: 'terminal',
+  props: {
+    title: '나무위키',
+    isFocused: true,
+    bodyColumns: 80,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 30 },
+    view: {},
+  },
+} as const
+
+const url = (title: string) => 'https://namu.wiki/w/' + encodeURIComponent(title)
+
+const ARTICLES: Record<string, string> = {
+  서울: `서울은 [대한민국](<${url('대한민국')}>)의 수도다.[[1]](<${url('서울')}#fn-1>) [외부](<https://example.com/>)`,
+  대한민국: `[서울](<${url('서울')}>)이 있는 나라.`,
+  긴문서: Array.from({ length: 5 }, (_, i) => `${i}쪽 ` + 'ㄱ'.repeat(9000)).join('\n\n'),
+}
+
+type On = Parameters<TestBody>[1]
+
+function engine(on: On, fetched: string[], isPlaced = true, opened: string[] = []) {
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+    return { value: isPlaced ? { isPlaced: true } : { isPlaced: false, reason: 'headless' } }
+  })
+  on('ui.scroll', () => ({}))
+  on('command.register', () => ({ value: { command: 'namu' } }))
+  on('process.run', (_, e) => {
+    const title = e.argv[e.argv.length - 1] ?? ''
+    fetched.push(title)
+    const body = ARTICLES[title]
+    const payload = body === undefined
+      ? { message: `나무위키에서 “${title}” 문서를 찾을 수 없습니다.` }
+      : { title, url: url(title), body }
+    return {
+      value: {
+        exitCode: 0, stdout: JSON.stringify(payload), stderr: '',
+        isStdoutTruncated: false, isStderrTruncated: false,
+      },
+    }
+  })
+}
+
+test('a namu link in the article opens that article, and back returns', async ($, on) => {
+  const fetched: string[] = []
+  engine(on, fetched)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.input({ key: 'go', text: '서울', kind: 'submit' })
+  const doc = await ui.find({ type: 'Markdown' })
+  expect(doc?.props.text).toContain('서울은')
+  // Only links to other articles are the pane's: the footnote and the
+  // outside link keep the terminal's own behaviour.
+  expect(doc?.props.pressableLinks).toEqual([url('대한민국')])
+
+  await ui.press({ key: 'doc', link: { href: url('대한민국') } })
+  expect((await ui.find({ type: 'Markdown' }))?.props.text).toContain('있는 나라')
+
+  await ui.press({ key: 'back' })
+  expect((await ui.find({ type: 'Markdown' }))?.props.text).toContain('서울은')
+  expect(fetched).toEqual(['서울', '대한민국', '서울'])
+  expect(await ui.find({ type: 'Button', key: 'back' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the link list follows a link from the keyboard', async ($, on) => {
+  engine(on, [])
+  const ui = await $.ui.mount(PANE)
+
+  await ui.input({ key: 'go', text: '서울', kind: 'submit' })
+  await ui.press({ key: 'links' })
+  await ui.press({ key: `link:${url('대한민국')}` })
+
+  expect((await ui.find({ type: 'Markdown' }))?.props.text).toContain('있는 나라')
+  await ui.unmount()
+})
+
+test('a long article is shown a page at a time', async ($, on) => {
+  engine(on, [])
+  const ui = await $.ui.mount(PANE)
+
+  await ui.input({ key: 'go', text: '긴문서', kind: 'submit' })
+  expect((await ui.find({ type: 'Text', text: /^1\/3$/ }))?.text).toBe('1/3')
+  await ui.press({ key: 'next' })
+  const page = await ui.find({ type: 'Markdown' })
+  expect(String(page?.props.text).startsWith('2쪽')).toBe(true)
+  await ui.unmount()
+})
+
+test('a missing article is reported in the pane', async ($, on) => {
+  engine(on, [])
+  const ui = await $.ui.mount(PANE)
+
+  await ui.input({ key: 'go', text: '없는문서', kind: 'submit' })
+  expect((await ui.find({ type: 'Text', text: /찾을 수 없습니다/ }))?.text).toContain('없는문서')
+  await ui.unmount()
+})
+
+function run($: Parameters<TestBody>[0], args: string) {
+  return $.command.run({ command: 'namu', args } as Parameters<typeof $.command.run>[0])
+}
+
+test('without -p the command prints the article and opens no pane', async ($, on) => {
+  const opened: string[] = []
+  engine(on, [], true, opened)
+
+  const result = await run($, '"서울"')
+  expect(result.text).toContain('# 서울\n\n서울은')
+  expect(result.text).toContain(`[나무위키 원문](<${url('서울')}>)`)
+  expect(opened).toEqual([])
+})
+
+test('-p opens the pane', async ($, on) => {
+  const opened: string[] = []
+  engine(on, [], true, opened)
+
+  expect((await run($, '-p "서울"')).text).toBe('나무위키 “서울” 문서를 pane에 엽니다.')
+  expect(opened).toEqual(['namu'])
+})
+
+test('-p without a surface for the pane prints the article', async ($, on) => {
+  engine(on, [], false)
+
+  expect((await run($, '--pane 서울')).text).toContain('# 서울\n\n서울은')
+})
