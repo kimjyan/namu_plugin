@@ -4,16 +4,15 @@ Claude Code에서는 `/namu "제목"`, Codex CLI에서는 `!namu "제목"`으로
 
 ## Claude Code에서 실행
 
-Claude Code, Python 3, 텍스트 브라우저 Links를 사용합니다. macOS에서는 `brew install links`로 Links를 설치할 수 있습니다. 플러그인은 PATH 또는 `~/.local/bin/links`에서 실행 파일을 찾습니다. Claude Code 2.1.337에서 명령 등록을 확인했습니다.
-
-터미널에서 다음 명령으로 GitHub 마켓플레이스를 등록하고 플러그인을 설치합니다.
+Claude Code CLI와 Python 3가 준비된 환경에서 다음 명령을 실행하면 Links와 플러그인이 함께 설치됩니다. 설치 스크립트는 기존 Links가 있으면 재사용하고, 없으면 macOS에서는 Homebrew로, Debian·Ubuntu에서는 APT로 설치합니다. APT 설치 시 관리자 암호를 요청할 수 있습니다.
 
 ```sh
-claude plugin marketplace add kimjyan/namu_plugin
-claude plugin install namu@kimjyan-namu
+curl -fsSLo namu-install.sh https://raw.githubusercontent.com/kimjyan/namu_plugin/main/install.sh && sh namu-install.sh
 ```
 
-새 Claude Code 세션의 입력창에서 실행합니다.
+이미 Links를 쓰는 경우 터미널에서 `claude plugin install namu --marketplace kimjyan/namu_plugin`으로 플러그인만 설치할 수도 있습니다. Claude Code 2.1.337에서 검증했습니다.
+
+설치 후 새 Claude Code 세션의 입력창에서 실행합니다.
 
 ```text
 /namu "서울"
