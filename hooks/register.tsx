@@ -1,6 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
+import { articleBody } from './article-body'
+import type { BodyLink } from './article-body'
 import type { Doc, View } from '../types'
 
 const PANE = 'namu'
@@ -55,12 +57,10 @@ async function go($: EngineInterface, title: string, mode: 'push' | 'back') {
     const history = mode === 'back'
       ? v.history.slice(0, -1)
       : v.doc ? [...v.history, v.doc.title].slice(-HISTORY) : v.history
-    return { inlineLinks: v.inlineLinks, history, doc: fetched.doc, page: 0, isLoading: false, showLinks: false }
+    return { history, doc: fetched.doc, page: 0, isLoading: false, showLinks: false }
   })
   await $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
 }
-
-type BodyLink = { start: number; labelEnd: number; end: number; href: string }
 
 /** Read the [label](<href>) form emitted by namu.py, skipping literal code. */
 function bodyLinks(body: string): BodyLink[] {
@@ -82,22 +82,7 @@ function bodyLinks(body: string): BodyLink[] {
   return links.sort((a, b) => a.start - b.start)
 }
 
-// A footnote can sit inside another link's label. Remove both pairs of
-// delimiters in source order so the nested label also survives.
-function readingText(body: string, start: number, end: number, links: BodyLink[]) {
-  const hidden = links.flatMap(link => [
-    { from: link.start, to: link.start + 1 },
-    { from: link.labelEnd, to: link.end },
-  ]).sort((a, b) => a.from - b.from)
-  let text = ''
-  for (const { from, to } of hidden) {
-    text += body.slice(start, from)
-    start = to
-  }
-  return text + body.slice(start, end)
-}
-
-type PanePage = { reading: string; markdown: string; links: BodyLink[] }
+type PanePage = { start: number; markdown: string; links: BodyLink[] }
 
 function pages(body: string): PanePage[] {
   const links = bodyLinks(body)
@@ -121,7 +106,7 @@ function pages(body: string): PanePage[] {
       pageLinks.push(link)
       index++
     }
-    result.push({ reading: readingText(body, start, end, pageLinks), markdown: body.slice(start, end), links: pageLinks })
+    result.push({ start, markdown: body.slice(start, end), links: pageLinks })
     start = body.startsWith('\n\n', end) ? end + 2 : end
   }
   return result
@@ -192,7 +177,8 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Link, Markdown, Input } = $.ui.resolve(e)
+    const elements = $.ui.resolve(e)
+    const { Box, Text, Button, Link, Markdown, Input } = elements
     const v = await read($, view)
     const doc = v.doc
     const all = doc ? pages(doc.body) : []
@@ -204,6 +190,17 @@ export const register: Register = on => {
     const turn = async (to: number) => {
       await update($, view, s => ({ ...s, page: to }))
       await $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
+    }
+    const openLink = async (href: string) => {
+      const title = articleTitle(href)
+      if (title && title !== doc?.title) return go($, title, 'push')
+      // Only HTTP(S) destinations from bodyLinks reach this user-initiated action.
+      try {
+        const opened = await $.process.run(['python3', '-I', '-c',
+          'import sys, webbrowser; sys.exit(0 if webbrowser.open_new_tab(sys.argv[1]) else 1)', href])
+        if (opened.exitCode === 0) return
+      } catch { /* Report the same failure if the host rejects the launch. */ }
+      await update($, view, s => ({ ...s, message: '브라우저에서 링크를 열 수 없습니다.' }))
     }
     const toggleLinks = () => update($, view, s => ({ ...s, showLinks: !s.showLinks }))
 
@@ -222,12 +219,7 @@ export const register: Register = on => {
           {doc && (
             <Button key="links" hotkey="l" onPress={toggleLinks}>{v.showLinks ? '본문' : `링크 ${links.length}`}</Button>
           )}
-          {doc && !v.showLinks && (
-            <Button key="inline-links" onPress={() => update($, view, s => ({ ...s, inlineLinks: !s.inlineLinks }))}>
-              {v.inlineLinks ? '본문 링크 끄기' : '본문 링크 켜기'}
-            </Button>
-          )}
-          {doc && (v.showLinks || v.inlineLinks) && <Text><Link href={doc.url}>원문</Link></Text>}
+          {doc && v.showLinks && <Text><Link href={doc.url}>원문</Link></Text>}
           {v.isLoading && <Text dimColor>불러오는 중…</Text>}
         </Box>
         <Box flexDirection="column" overflowY="scroll">
@@ -237,8 +229,9 @@ export const register: Register = on => {
           {doc && v.showLinks && links.map(link => (
             <Button key={`link:${link.href}`} plain onPress={() => go($, link.title, 'push')}>{link.title}</Button>
           ))}
-          {content && !v.showLinks && !v.inlineLinks && <Markdown key="doc" text={content.reading} />}
-          {content && !v.showLinks && v.inlineLinks && (
+          {content && !v.showLinks && e.surface === 'terminal' &&
+            articleBody(elements, content.markdown, content.links, content.start, openLink)}
+          {content && !v.showLinks && e.surface !== 'terminal' && (
             <Markdown
               key="doc"
               text={content.markdown}

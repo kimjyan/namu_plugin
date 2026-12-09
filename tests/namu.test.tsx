@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import type { TestBody } from 'claude-code/testing'
+import type { Mounted, TestBody } from 'claude-code/testing'
 
 const PANE = {
   plugin: 'namu',
@@ -22,13 +22,14 @@ const ARTICLES: Record<string, string> = {
   서울: `서울은 [대한민국](<${url('대한민국')}>)의 수도다.[[1]](<${url('서울')}#fn-1>) [외부](<https://example.com/>)`,
   경계: '가'.repeat(19995) + `[다른 이름](<${url('대한민국')}>) 끝`,
   코드: '`[예시](<https://example.com/>)` 및 ' + `[**별칭 [서울]**[[1]](<https://example.com/#fn-1>)](<${url('서울')}>)`,
+  표: `| 문서 | 설명 | 출처 |\n| --- | --- | --- |\n| [수도](<${url('서울')}>) | 2 * 3 | [외부](<https://example.com/>) |`,
   대한민국: `[서울](<${url('서울')}>)이 있는 나라.`,
   긴문서: Array.from({ length: 5 }, (_, i) => `${i}쪽 ` + 'ㄱ'.repeat(9000)).join('\n\n'),
 }
 
 type On = Parameters<TestBody>[1]
 
-function engine(on: On, fetched: string[], isPlaced = true, opened: string[] = []) {
+function engine(on: On, fetched: string[], isPlaced = true, opened: string[] = [], browserUrls: string[] = []) {
   on('ui.open', (_, e) => {
     opened.push(e.id)
     return { value: isPlaced ? { isPlaced: true } : { isPlaced: false, reason: 'headless' } }
@@ -37,7 +38,8 @@ function engine(on: On, fetched: string[], isPlaced = true, opened: string[] = [
   on('command.register', () => ({ value: { command: 'namu' } }))
   on('process.run', (_, e) => {
     const title = e.argv[e.argv.length - 1] ?? ''
-    fetched.push(title)
+    if (e.argv.includes('-c')) browserUrls.push(title)
+    else fetched.push(title)
     const body = ARTICLES[title]
     const payload = body === undefined
       ? { message: `나무위키에서 “${title}” 문서를 찾을 수 없습니다.` }
@@ -51,27 +53,31 @@ function engine(on: On, fetched: string[], isPlaced = true, opened: string[] = [
   })
 }
 
-test('a namu link in the article opens that article, and back returns', async ($, on) => {
+async function pressLabel(ui: Mounted<'terminal', 'Pane'>, label: string) {
+  const button = await ui.find({ type: 'Button', text: label })
+  if (!button?.key) throw new Error(`No button for ${label}`)
+  await ui.press({ key: button.key })
+}
+
+test('link labels open their targets directly from the reading pane', async ($, on) => {
   const fetched: string[] = []
-  engine(on, fetched)
+  const browserUrls: string[] = []
+  engine(on, fetched, true, [], browserUrls)
   const ui = await $.ui.mount(PANE)
-
   await ui.input({ key: 'go', text: '서울', kind: 'submit' })
-  expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe('서울은 대한민국의 수도다.[1] 외부')
-  await ui.press({ key: 'inline-links' })
-  const doc = await ui.find({ type: 'Markdown' })
-  expect(doc?.props.text).toContain('서울은')
-  // Only links to other articles are the pane's: the footnote and the
-  // outside link keep the terminal's own behaviour.
-  expect(doc?.props.pressableLinks).toEqual([url('대한민국')])
 
-  await ui.press({ key: 'doc', link: { href: url('대한민국') } })
-  expect((await ui.find({ type: 'Markdown' }))?.props.text).toContain('있는 나라')
-
+  expect(await ui.find({ key: 'inline-links' })).toBeUndefined()
+  expect(await ui.find({ text: 'https://' })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: '대한민국' }))?.props.underline).toBe(true)
+  await pressLabel(ui, '대한민국')
+  expect((await ui.find({ type: 'Text', text: /^대한민국$/ }))?.props.bold).toBe(true)
   await ui.press({ key: 'back' })
-  expect((await ui.find({ type: 'Markdown' }))?.props.text).toContain('서울은')
   expect(fetched).toEqual(['서울', '대한민국', '서울'])
-  expect(await ui.find({ type: 'Button', key: 'back' })).toBeUndefined()
+  expect(await ui.find({ key: 'back' })).toBeUndefined()
+
+  await pressLabel(ui, '외부')
+  await pressLabel(ui, '[1]')
+  expect(browserUrls).toEqual(['https://example.com/', url('서울') + '#fn-1'])
   await ui.unmount()
 })
 
@@ -83,7 +89,7 @@ test('the link list follows a link from the keyboard', async ($, on) => {
   await ui.press({ key: 'links' })
   await ui.press({ key: `link:${url('대한민국')}` })
 
-  expect((await ui.find({ type: 'Markdown' }))?.props.text).toContain('있는 나라')
+  expect((await ui.find({ type: 'Text', text: /^대한민국$/ }))?.props.bold).toBe(true)
   await ui.unmount()
 })
 
@@ -105,10 +111,8 @@ test('a link crossing the page boundary stays whole on the next page', async ($,
   await ui.input({ key: 'go', text: '경계', kind: 'submit' })
   expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe('가'.repeat(19995))
   await ui.press({ key: 'next' })
-  expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe('다른 이름 끝')
-  await ui.press({ key: 'links' })
-  await ui.press({ key: `link:${url('대한민국')}` })
-  expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe('서울이 있는 나라.')
+  await pressLabel(ui, '다른 이름')
+  expect((await ui.find({ type: 'Text', text: /^대한민국$/ }))?.props.bold).toBe(true)
   await ui.unmount()
 })
 
@@ -116,12 +120,32 @@ test('reading mode preserves literal code and formatting inside link labels', as
   engine(on, [])
   const ui = await $.ui.mount(PANE)
   await ui.input({ key: 'go', text: '코드', kind: 'submit' })
-  const reading = '`[예시](<https://example.com/>)` 및 **별칭 [서울]**[1]'
-  expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe(reading)
-  await ui.press({ key: 'inline-links' })
-  expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe(ARTICLES.코드)
-  await ui.press({ key: 'inline-links' })
-  expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe(reading)
+  expect((await ui.find({ type: 'Text', text: '[예시](<https://example.com/>)' }))?.props.mono).toBe(true)
+  expect((await ui.find({ type: 'Text', text: '별칭 [서울]' }))?.props.bold).toBe(true)
+  expect(await ui.find({ type: 'Button', text: '[1]' })).toBeDefined()
+  await pressLabel(ui, '별칭 [서울]')
+  expect((await ui.find({ type: 'Text', text: /^서울$/ }))?.props.bold).toBe(true)
+  await ui.unmount()
+})
+
+test('a table cell links by its label and preserves ordinary punctuation', async ($, on) => {
+  const fetched: string[] = []
+  engine(on, fetched)
+  const ui = await $.ui.mount(PANE)
+  await ui.input({ key: 'go', text: '표', kind: 'submit' })
+  expect(await ui.find({ type: 'Text', text: /^\*$/ })).toBeDefined()
+  await pressLabel(ui, '수도')
+  expect(fetched).toEqual(['표', '서울'])
+  await ui.unmount()
+})
+
+test('desktop article links work on the first draw', async ($, on) => {
+  const fetched: string[] = []
+  engine(on, fetched)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.input({ key: 'go', text: '서울', kind: 'submit' })
+  await ui.press({ key: 'doc', link: { href: url('대한민국') } })
+  expect(fetched).toEqual(['서울', '대한민국'])
   await ui.unmount()
 })
 
