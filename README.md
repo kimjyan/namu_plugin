@@ -30,6 +30,7 @@ curl -fsSLo namu-install.sh https://raw.githubusercontent.com/kimjyan/namu_plugi
 
 | 조작 | 동작 |
 | --- | --- |
+| 목차의 문단 번호 클릭 | 해당 문단이 있는 쪽으로 이동해 제목 표시 |
 | 밑줄 친 문서 링크 클릭 | 같은 pane에서 해당 문서 열기 |
 | `l` 또는 `[ 링크 N ]` | 이 쪽의 문서 링크 목록 ↔ 본문 전환 (Tab·방향키로 고르고 Enter) |
 | `b` 또는 `[ ← 이전 문서 제목 ]` | 이전 문서로 돌아가기 |

@@ -51,22 +51,43 @@ async function fetchDoc($: EngineInterface, title: string): Promise<Fetched> {
 }
 
 /** Loads a title into the pane: `push` keeps the current one in the history. */
-async function go($: EngineInterface, title: string, mode: 'push' | 'back') {
+async function go($: EngineInterface, title: string, mode: 'push' | 'back', fragment?: string) {
   const wanted = title.trim()
   if (!wanted) return
   edgeDirection = 0
   const request = ++latest
-  await update($, view, v => ({ ...v, isLoading: true, message: undefined }))
-  const fetched = await fetchDoc($, wanted)
+  const current = await read($, view)
+  const same = fragment !== undefined && current.doc &&
+    (wanted === current.doc.title || wanted === articleTitle(current.doc.url))
+  let fetched: Fetched
+  if (same && current.doc?.sections) {
+    fetched = { doc: current.doc }
+  } else {
+    await update($, view, v => ({ ...v, isLoading: true, message: undefined }))
+    fetched = await fetchDoc($, wanted)
+  }
   if (request !== latest) return
+  if ('message' in fetched) {
+    const message = fetched.message
+    await update($, view, v => ({ ...v, isLoading: false, message }))
+    return
+  }
+  const doc = fetched.doc
+  const target = fragment ? doc.sections?.find(section => section.ids.includes(fragment)) : undefined
+  const missing = !!fragment && !target
+  const page = target
+    ? articlePages(doc).findIndex(part => part.start <= target.offset && target.offset < part.start + part.markdown.length)
+    : same && missing ? current.page : 0
   await update($, view, v => {
-    if ('message' in fetched) return { ...v, isLoading: false, message: fetched.message }
-    const history = mode === 'back'
-      ? v.history.slice(0, -1)
-      : v.doc ? [...v.history, v.doc.title].slice(-HISTORY) : v.history
-    return { history, doc: fetched.doc, page: 0, isLoading: false, showLinks: false }
+    const history = mode === 'back' ? v.history.slice(0, -1)
+      : v.doc && !same ? [...v.history, v.doc.title].slice(-HISTORY) : v.history
+    return { history, doc, page: Math.max(0, page), isLoading: false, showLinks: false,
+      message: missing ? '문서에서 해당 문단을 찾을 수 없습니다.' : undefined }
   })
-  await $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
+  if (request === latest && !(same && missing)) {
+    await $.ui.scroll({ in: PANE, to: target ? { key: `section-${target.offset}` } : 'start', block: 'start' })
+      .catch(() => undefined)
+  }
 }
 
 /** Read the [label](<href>) form emitted by namu.py, skipping literal code. */
@@ -135,6 +156,34 @@ export function articleTitle(href: string): string | undefined {
   } catch {
     return undefined
   }
+}
+
+// Footnotes use the original site's footnote view. Section IDs may be numeric
+// (s-2.1) or a percent-encoded heading name.
+function sectionFragment(href: string) {
+  const hash = href.indexOf('#')
+  if (hash < 0) return undefined
+  const raw = href.slice(hash + 1)
+  try {
+    const id = decodeURIComponent(raw)
+    return /^(?:r?fn)-/.test(id) ? undefined : id
+  } catch {
+    return raw
+  }
+}
+
+function sectionParts(page: PanePage, doc: Doc) {
+  const end = page.start + page.markdown.length
+  const starts = new Set([page.start])
+  for (const section of doc.sections ?? []) {
+    if (section.offset > page.start && section.offset < end) starts.add(section.offset)
+  }
+  const offsets = [...starts].sort((a, b) => a - b)
+  return offsets.map((start, i) => {
+    const stop = offsets[i + 1] ?? end
+    return { start, markdown: doc.body.slice(start, stop).trimEnd(),
+      links: page.links.filter(link => link.start >= start && link.end <= stop) }
+  })
 }
 
 /** The other articles a page links to, once each, in order. */
@@ -230,7 +279,10 @@ export const register: Register = on => {
     }
     const openLink = async (href: string) => {
       const title = articleTitle(href)
-      if (title && title !== doc?.title) return go($, title, 'push')
+      const fragment = sectionFragment(href)
+      if (title && (fragment !== undefined || title !== doc?.title)) {
+        return go($, title, 'push', fragment)
+      }
       // Only HTTP(S) destinations from bodyLinks reach this user-initiated action.
       try {
         const opened = await $.process.run(['python3', '-I', '-c',
@@ -267,21 +319,23 @@ export const register: Register = on => {
           {!doc && !v.message && !v.isLoading && <Text dimColor>아래 입력란에 문서 제목을 입력하세요.</Text>}
           {doc && v.showLinks && links.length === 0 && <Text dimColor>이 쪽에는 다른 문서 링크가 없습니다.</Text>}
           {doc && v.showLinks && links.map(link => (
-            <Button key={`link:${link.href}`} plain onPress={() => go($, link.title, 'push')}>{link.title}</Button>
+            <Button key={`link:${link.href}`} plain onPress={() => openLink(link.href)}>{link.title}</Button>
           ))}
-          {content && !v.showLinks && e.surface === 'terminal' &&
-            articleBody(elements, content.markdown, content.links, content.start, openLink)}
-          {content && !v.showLinks && e.surface !== 'terminal' && (
-            <Markdown
-              key="doc"
-              text={content.markdown}
-              pressableLinks={links.slice(0, MAX_LINKS).map(link => link.href)}
-              onLinkPress={link => {
-                const title = articleTitle(link.href)
-                return title ? go($, title, 'push') : undefined
-              }}
-            />
-          )}
+          {doc && content && !v.showLinks && sectionParts(content, doc).map((part, i) => (
+            <Box key={`section-${part.start}`} flexDirection="column" marginTop={i ? 1 : 0}>
+              {e.surface === 'terminal'
+                ? articleBody(elements, part.markdown, part.links, part.start, openLink)
+                : <Markdown
+                    key={i === 0 ? 'doc' : `doc-${part.start}`}
+                    text={part.markdown}
+                    pressableLinks={[...new Set(part.links.map(link => link.href))].filter(href => {
+                      const title = articleTitle(href)
+                      return title && (title !== doc.title || sectionFragment(href) !== undefined)
+                    }).slice(0, MAX_LINKS)}
+                    onLinkPress={link => openLink(link.href)}
+                  />}
+            </Box>
+          ))}
         </Box>
         <Input key="go" placeholder="문서 제목으로 이동 (Enter)" submitLabel="이동" onSubmit={title => go($, title, 'push')} />
       </Box>

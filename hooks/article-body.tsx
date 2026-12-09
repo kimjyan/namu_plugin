@@ -56,7 +56,7 @@ export function articleBody(
       if (id !== undefined) {
         const href = links[id]!.href
         parts.push(
-          <Button key={`body-link-${key++}`} plain onPress={() => open(href)}>
+          <Button key={`body-link-${start}-${key++}`} plain onPress={() => open(href)}>
             <Text underline color="cyan" bold={bold || heading} italic={italic}>{literal}</Text>
           </Button>,
         )

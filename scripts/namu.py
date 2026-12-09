@@ -54,7 +54,17 @@ class Page(HTMLParser):
         self.stack[-1].children.append(data)
 
 
-def render(node, url, depth=0):
+def heading_ids(node):
+    ids = []
+    if node.attrs.get("id"):
+        ids.append(node.attrs["id"])
+    for child in node.children:
+        if isinstance(child, Element):
+            ids.extend(heading_ids(child))
+    return ids
+
+
+def render(node, url, depth=0, sections=None):
     if isinstance(node, str):
         return re.sub(r"\s+", " ", CONTROL.sub("", node))
     tag = node.tag
@@ -83,7 +93,7 @@ def render(node, url, depth=0):
         for child in node.children:
             if isinstance(child, Element) and child.tag == "li":
                 bullet = "-" if tag == "ul" else str(len(lines) + 1) + "."
-                lines.append("  " * depth + bullet + " " + render(child, url, depth + 1).strip())
+                lines.append("  " * depth + bullet + " " + render(child, url, depth + 1, sections).strip())
         return "\n" + "\n".join(lines) + "\n"
     if tag == "table":
         rows = []
@@ -94,7 +104,7 @@ def render(node, url, depth=0):
                 if row.tag in ("thead", "tbody", "tfoot"):
                     collect(row)
                 elif row.tag == "tr":
-                    cells = [render(cell, url).strip() for cell in row.children
+                    cells = [render(cell, url, sections=sections).strip() for cell in row.children
                              if isinstance(cell, Element) and cell.tag in ("td", "th")]
                     if cells:
                         rows.append([re.sub(r"\s+", " ", c).replace("|", r"\|") for c in cells])
@@ -105,12 +115,18 @@ def render(node, url, depth=0):
         rows.insert(1, ["---"] * width)
         return "\n\n" + "\n".join("| " + " | ".join(row + [""] * (width - len(row))) + " |"
                                   for row in rows) + "\n\n"
-    body = "".join(render(child, url, depth) for child in node.children)
+    body = "".join(render(child, url, depth, sections) for child in node.children)
     label = body.strip()
     if not label:
         return body
     if tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
-        return "\n\n" + "#" * int(tag[1]) + " " + label + "\n\n"
+        marker = ""
+        if sections is not None and tag != "h1":
+            ids = heading_ids(node)
+            if ids:
+                marker = f"\x00{len(sections)}\x00"
+                sections.append(ids)
+        return "\n\n" + marker + "#" * int(tag[1]) + " " + label + "\n\n"
     if tag in ("b", "strong"):
         return "**" + body + "**"
     if tag in ("i", "em"):
@@ -120,7 +136,7 @@ def render(node, url, depth=0):
             return ""
         if re.fullmatch(r"s-\d+(?:\.\d+)*", node.attrs.get("id", "")):
             return label + " "
-        target = urljoin(url, node.attrs["href"])
+        target = urljoin(url, CONTROL.sub("", node.attrs["href"]))
         if urlsplit(target).scheme in ("http", "https"):
             return "[" + label + "](<" + target.replace(">", "%3E") + ">)"
     if tag in ("p", "div", "section", "blockquote"):
@@ -180,7 +196,8 @@ def convert(html, title, url, use_canonical=False):
         return f'나무위키에서 “{title}” 문서를 찾을 수 없습니다.'
     if article is None:
         return "나무위키 문서 본문을 읽을 수 없습니다.\n" + url
-    body = re.sub(r"\n[ \t]*\n(?:[ \t]*\n)+", "\n\n", render(article, url)).strip()
+    section_ids = []
+    body = re.sub(r"\n[ \t]*\n(?:[ \t]*\n)+", "\n\n", render(article, url, sections=section_ids)).strip()
     missing = ("해당 문서가 존재하지 않습니다.", "이 문서가 존재하지 않습니다.")
     if not explicit_content and any(line.strip() in missing for line in body.splitlines()):
         return f'나무위키에서 “{title}” 문서를 찾을 수 없습니다.'
@@ -189,12 +206,24 @@ def convert(html, title, url, use_canonical=False):
     if body.startswith("# "):
         heading, _, rest = body.partition("\n")
         title, body = heading[2:].strip() or title, rest.strip()
-    return Article(title, url, body)
+    # Record offsets after whitespace normalization and title removal, in the
+    # UTF-16 units JavaScript uses for page boundaries.
+    parts, sections = [], []
+    cursor = offset = 0
+    for mark in re.finditer(r"\x00(\d+)\x00", body):
+        part = body[cursor:mark.start()]
+        parts.append(part)
+        offset += len(part.encode("utf-16-le")) // 2
+        sections.append({"ids": section_ids[int(mark[1])], "offset": offset})
+        cursor = mark.end()
+    parts.append(body[cursor:])
+    return Article(title, url, "".join(parts), sections)
 
 
 class Article:
-    def __init__(self, title, url, body):
+    def __init__(self, title, url, body, sections=()):
         self.title, self.url, self.body = title, url, body
+        self.sections = sections
 
     def markdown(self):
         body = "# " + self.title + ("\n\n" + self.body if self.body else "")

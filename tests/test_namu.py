@@ -82,3 +82,14 @@ class NamuTests(unittest.TestCase):
         self.assertEqual(article.title, "서울특별시")
         self.assertEqual(article.url, "https://namu.wiki/w/%EC%84%9C%EC%9A%B8")
         self.assertEqual(article.body, "본문 [한국](<https://namu.wiki/w/Korea>)")
+
+    @patch("scripts.namu.urlopen")
+    def test_section_numbers_and_names_point_to_the_rendered_heading(self, fetch):
+        fetch.return_value = Response("""<article><h1>제목</h1><p>😀 본문</p>
+            <h3><a id="s-2.1" href="#toc">2.1.</a>
+            <span id="상세 설명"><b>상세 설명</b></span></h3><p>내용</p></article>""")
+        doc = fetch_article("제목")
+        offset = len(doc.body.partition("### ")[0].encode("utf-16-le")) // 2
+        self.assertEqual(doc.sections, [{"ids": ["s-2.1", "상세 설명"], "offset": offset}])
+        self.assertNotIn("\x00", doc.markdown())
+        self.assertIn("😀 본문\n\n### 2.1.", doc.markdown())

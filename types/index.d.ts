@@ -1,4 +1,4 @@
-export type Doc = { title: string; url: string; body: string }
+export type Doc = { title: string; url: string; body: string; sections?: { ids: string[]; offset: number }[] }
 
 export type View = {
   /** Titles visited before the current one, oldest first. */

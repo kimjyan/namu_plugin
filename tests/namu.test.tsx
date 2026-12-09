@@ -21,6 +21,9 @@ const url = (title: string) => 'https://namu.wiki/w/' + encodeURIComponent(title
 const ARTICLES: Record<string, string> = {
   서울: `서울은 [대한민국](<${url('대한민국')}>)의 수도다.[[1]](<${url('서울')}#fn-1>) [외부](<https://example.com/>)`,
   경계: '가'.repeat(19995) + `[다른 이름](<${url('대한민국')}>) 끝`,
+  문단: `[번호](<${url('문단')}#s-2.1>) [이름](<${url('문단')}#${encodeURIComponent('상세 설명')}>) [다른 문단](<${url('다른문서')}#s-2.1>) [없는 문단](<${url('문단')}#s-99>)\n\n` +
+    '가'.repeat(19998) + '\n\n## 2.1. 상세 설명\n\n둘째 쪽 본문',
+  다른문서: '다른 문서 소개\n\n## 2.1. 상세 설명\n\n목적지',
   코드: '`[예시](<https://example.com/>)` 및 ' + `[**별칭 [서울]**[[1]](<https://example.com/#fn-1>)](<${url('서울')}>)`,
   표: `| 문서 | 설명 | 출처 |\n| --- | --- | --- |\n| [수도](<${url('서울')}>) | 2 * 3 | [외부](<https://example.com/>) |`,
   대한민국: `[서울](<${url('서울')}>)이 있는 나라.`,
@@ -43,7 +46,9 @@ function engine(on: On, fetched: string[], isPlaced = true, opened: string[] = [
     const payload = body === undefined
       ? { message: `나무위키에서 “${title}” 문서를 찾을 수 없습니다.` }
       : { title, url: url(title), body }
-    const json = JSON.stringify(payload)
+    const offset = body?.indexOf('## 2.1. 상세 설명') ?? -1
+    const sections = offset < 0 ? [] : [{ ids: ['s-2.1', '상세 설명'], offset }]
+    const json = JSON.stringify({ ...payload, sections })
     yield { stream: 'stdout', text: json.slice(0, 5) }
     yield { stream: 'stdout', text: json.slice(5) }
     return { value: { code: 0, signal: null } }
@@ -81,6 +86,41 @@ test('link labels open their targets directly from the reading pane', async ($, 
   await pressLabel(ui, '외부')
   await pressLabel(ui, '[1]')
   expect(browserUrls).toEqual(['https://example.com/', url('서울') + '#fn-1'])
+  await ui.unmount()
+})
+
+test('section links navigate to their heading within or across documents', async ($, on) => {
+  const fetched: string[] = []
+  const browser: string[] = []
+  engine(on, fetched, true, [], browser)
+  const ui = await $.ui.mount(PANE)
+  const offset = ARTICLES.문단!.indexOf('## 2.1.')
+  for (const label of ['번호', '이름']) {
+    await ui.input({ key: 'go', text: '문단', kind: 'submit' })
+    await pressLabel(ui, label)
+    expect(await ui.find({ type: 'Box', key: `section-${offset}` })).toBeDefined()
+    expect(await ui.find({ type: 'Markdown', text: '둘째 쪽 본문' })).toBeDefined()
+  }
+  expect(fetched).toEqual(['문단', '문단'])
+  await ui.input({ key: 'go', text: '문단', kind: 'submit' })
+  await pressLabel(ui, '없는 문단')
+  expect(await ui.find({ type: 'Text', text: '해당 문단을 찾을 수 없습니다' })).toBeDefined()
+  await pressLabel(ui, '다른 문단')
+  expect(await ui.find({ type: 'Box', key: `section-${ARTICLES.다른문서!.indexOf('## 2.1.')}` })).toBeDefined()
+  expect(fetched[fetched.length - 1]).toBe('다른문서')
+  expect(browser).toEqual([])
+  await ui.unmount()
+})
+
+test('desktop also handles a same-document section instead of opening the URL', async ($, on) => {
+  engine(on, [])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.input({ key: 'go', text: '문단', kind: 'submit' })
+  const href = url('문단') + '#s-2.1'
+  const doc = await ui.find({ type: 'Markdown', key: 'doc' })
+  expect(doc?.props.pressableLinks).toContain(href)
+  await ui.press({ key: 'doc', link: { href } })
+  expect(await ui.find({ type: 'Markdown', text: '둘째 쪽 본문' })).toBeDefined()
   await ui.unmount()
 })
 
