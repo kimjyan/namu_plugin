@@ -256,7 +256,7 @@ if __name__ == "__main__":
     if as_json:
         args = args[1:]
     if not " ".join(args).strip():
-        sys.exit('사용법: namu "제목" (Codex CLI 입력창에서는 !namu "제목")')
+        sys.exit('사용법: namu.py [--json] "제목"')
     browser = shutil.which("links") or shutil.which(str(Path.home() / ".local/bin/links"))
     if as_json:
         result = fetch(" ".join(args), browser)

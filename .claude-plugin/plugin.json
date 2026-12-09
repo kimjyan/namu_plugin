@@ -9,7 +9,7 @@
       "namu.wiki"
     ]
   },
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "나무위키 문서를 이미지 없이 읽고, pane에서 링크를 따라 이동합니다.",
   "types": "./types/index.d.ts"
 }

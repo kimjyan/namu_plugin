@@ -8,6 +8,8 @@ export type View = {
   message?: string
   page: number
   isLoading: boolean
+  /** Absent in older saved views, which open in reading mode. */
+  inlineLinks?: boolean
   showLinks: boolean
 }
 

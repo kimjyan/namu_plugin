@@ -55,26 +55,76 @@ async function go($: EngineInterface, title: string, mode: 'push' | 'back') {
     const history = mode === 'back'
       ? v.history.slice(0, -1)
       : v.doc ? [...v.history, v.doc.title].slice(-HISTORY) : v.history
-    return { history, doc: fetched.doc, page: 0, isLoading: false, showLinks: false }
+    return { inlineLinks: v.inlineLinks, history, doc: fetched.doc, page: 0, isLoading: false, showLinks: false }
   })
   await $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
 }
 
-export function pages(body: string): string[] {
-  const out: string[] = []
-  let current = ''
-  for (const block of body.split('\n\n')) {
-    for (let piece = block; piece; piece = piece.slice(PAGE_CHARS)) {
-      const part = piece.slice(0, PAGE_CHARS)
-      if (current && current.length + part.length + 2 > PAGE_CHARS) {
-        out.push(current)
-        current = ''
+type BodyLink = { start: number; labelEnd: number; end: number; href: string }
+
+/** Read the [label](<href>) form emitted by namu.py, skipping literal code. */
+function bodyLinks(body: string): BodyLink[] {
+  const links: BodyLink[] = []
+  const brackets: number[] = []
+  const tokens = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|\[|\](?:\(<(https?:\/\/[^>]+)>\))?/g
+  for (const match of body.matchAll(tokens)) {
+    const at = match.index
+    if (match[0] === '[') {
+      brackets.push(at)
+    } else if (match[0].startsWith(']')) {
+      const start = brackets.pop()
+      const href = match[2]
+      if (start !== undefined && href) {
+        links.push({ start, labelEnd: at, end: at + match[0].length, href })
       }
-      current = current ? current + '\n\n' + part : part
     }
   }
-  if (current || !out.length) out.push(current)
-  return out
+  return links.sort((a, b) => a.start - b.start)
+}
+
+// A footnote can sit inside another link's label. Remove both pairs of
+// delimiters in source order so the nested label also survives.
+function readingText(body: string, start: number, end: number, links: BodyLink[]) {
+  const hidden = links.flatMap(link => [
+    { from: link.start, to: link.start + 1 },
+    { from: link.labelEnd, to: link.end },
+  ]).sort((a, b) => a.from - b.from)
+  let text = ''
+  for (const { from, to } of hidden) {
+    text += body.slice(start, from)
+    start = to
+  }
+  return text + body.slice(start, end)
+}
+
+type PanePage = { reading: string; markdown: string; links: BodyLink[] }
+
+function pages(body: string): PanePage[] {
+  const links = bodyLinks(body)
+  const result: PanePage[] = []
+  let index = 0
+  let start = 0
+  while (start < body.length) {
+    let end = Math.min(start + PAGE_CHARS, body.length)
+    if (end < body.length) {
+      const paragraph = body.slice(start, end + 2).lastIndexOf('\n\n')
+      if (paragraph > 0) end = start + paragraph
+    }
+    const pageLinks: BodyLink[] = []
+    while (index < links.length && links[index]!.start < end) {
+      const link = links[index]!
+      if (link.end > end && link.start > start) {
+        end = link.start
+        break
+      }
+      end = Math.max(end, link.end)
+      pageLinks.push(link)
+      index++
+    }
+    result.push({ reading: readingText(body, start, end, pageLinks), markdown: body.slice(start, end), links: pageLinks })
+    start = body.startsWith('\n\n', end) ? end + 2 : end
+  }
+  return result
 }
 
 /** The article a namu.wiki link opens, or undefined for any other link. */
@@ -89,10 +139,10 @@ export function articleTitle(href: string): string | undefined {
 }
 
 /** The other articles a page links to, once each, in order. */
-function articleLinks(text: string, self: string) {
+function articleLinks(bodyLinks: BodyLink[], self: string) {
   const titles = new Set<string>()
   const links: { href: string; title: string }[] = []
-  for (const [, href = ''] of text.matchAll(/\]\(<([^>]+)>\)/g)) {
+  for (const { href } of bodyLinks) {
     const title = articleTitle(href)
     if (!title || title === self || titles.has(title)) continue
     titles.add(title)
@@ -147,8 +197,8 @@ export const register: Register = on => {
     const doc = v.doc
     const all = doc ? pages(doc.body) : []
     const page = Math.min(v.page, Math.max(0, all.length - 1))
-    const text = all[page] ?? ''
-    const links = doc ? articleLinks(text, doc.title) : []
+    const content = all[page]
+    const links = doc && content ? articleLinks(content.links, doc.title) : []
     const back = v.history[v.history.length - 1]
 
     const turn = async (to: number) => {
@@ -172,7 +222,12 @@ export const register: Register = on => {
           {doc && (
             <Button key="links" hotkey="l" onPress={toggleLinks}>{v.showLinks ? '본문' : `링크 ${links.length}`}</Button>
           )}
-          {doc && <Text><Link href={doc.url}>원문</Link></Text>}
+          {doc && !v.showLinks && (
+            <Button key="inline-links" onPress={() => update($, view, s => ({ ...s, inlineLinks: !s.inlineLinks }))}>
+              {v.inlineLinks ? '본문 링크 끄기' : '본문 링크 켜기'}
+            </Button>
+          )}
+          {doc && (v.showLinks || v.inlineLinks) && <Text><Link href={doc.url}>원문</Link></Text>}
           {v.isLoading && <Text dimColor>불러오는 중…</Text>}
         </Box>
         <Box flexDirection="column" overflowY="scroll">
@@ -182,10 +237,11 @@ export const register: Register = on => {
           {doc && v.showLinks && links.map(link => (
             <Button key={`link:${link.href}`} plain onPress={() => go($, link.title, 'push')}>{link.title}</Button>
           ))}
-          {doc && !v.showLinks && (
+          {content && !v.showLinks && !v.inlineLinks && <Markdown key="doc" text={content.reading} />}
+          {content && !v.showLinks && v.inlineLinks && (
             <Markdown
               key="doc"
-              text={text}
+              text={content.markdown}
               pressableLinks={links.slice(0, MAX_LINKS).map(link => link.href)}
               onLinkPress={link => {
                 const title = articleTitle(link.href)

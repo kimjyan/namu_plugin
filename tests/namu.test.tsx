@@ -20,6 +20,8 @@ const url = (title: string) => 'https://namu.wiki/w/' + encodeURIComponent(title
 
 const ARTICLES: Record<string, string> = {
   서울: `서울은 [대한민국](<${url('대한민국')}>)의 수도다.[[1]](<${url('서울')}#fn-1>) [외부](<https://example.com/>)`,
+  경계: '가'.repeat(19995) + `[다른 이름](<${url('대한민국')}>) 끝`,
+  코드: '`[예시](<https://example.com/>)` 및 ' + `[**별칭 [서울]**[[1]](<https://example.com/#fn-1>)](<${url('서울')}>)`,
   대한민국: `[서울](<${url('서울')}>)이 있는 나라.`,
   긴문서: Array.from({ length: 5 }, (_, i) => `${i}쪽 ` + 'ㄱ'.repeat(9000)).join('\n\n'),
 }
@@ -55,6 +57,8 @@ test('a namu link in the article opens that article, and back returns', async ($
   const ui = await $.ui.mount(PANE)
 
   await ui.input({ key: 'go', text: '서울', kind: 'submit' })
+  expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe('서울은 대한민국의 수도다.[1] 외부')
+  await ui.press({ key: 'inline-links' })
   const doc = await ui.find({ type: 'Markdown' })
   expect(doc?.props.text).toContain('서울은')
   // Only links to other articles are the pane's: the footnote and the
@@ -92,6 +96,32 @@ test('a long article is shown a page at a time', async ($, on) => {
   await ui.press({ key: 'next' })
   const page = await ui.find({ type: 'Markdown' })
   expect(String(page?.props.text).startsWith('2쪽')).toBe(true)
+  await ui.unmount()
+})
+
+test('a link crossing the page boundary stays whole on the next page', async ($, on) => {
+  engine(on, [])
+  const ui = await $.ui.mount(PANE)
+  await ui.input({ key: 'go', text: '경계', kind: 'submit' })
+  expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe('가'.repeat(19995))
+  await ui.press({ key: 'next' })
+  expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe('다른 이름 끝')
+  await ui.press({ key: 'links' })
+  await ui.press({ key: `link:${url('대한민국')}` })
+  expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe('서울이 있는 나라.')
+  await ui.unmount()
+})
+
+test('reading mode preserves literal code and formatting inside link labels', async ($, on) => {
+  engine(on, [])
+  const ui = await $.ui.mount(PANE)
+  await ui.input({ key: 'go', text: '코드', kind: 'submit' })
+  const reading = '`[예시](<https://example.com/>)` 및 **별칭 [서울]**[1]'
+  expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe(reading)
+  await ui.press({ key: 'inline-links' })
+  expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe(ARTICLES.코드)
+  await ui.press({ key: 'inline-links' })
+  expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe(reading)
   await ui.unmount()
 })
 

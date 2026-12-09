@@ -1,7 +1,0 @@
-{
-  "name": "namu",
-  "version": "0.1.2",
-  "description": "나무위키 문서를 제목으로 찾아 이미지 없이 마크다운으로 읽습니다.",
-  "skills": "./skills/",
-  "interface": { "displayName": "나무위키" }
-}
