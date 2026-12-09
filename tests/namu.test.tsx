@@ -31,25 +31,28 @@ type On = Parameters<TestBody>[1]
 
 function engine(on: On, fetched: string[], isPlaced = true, opened: string[] = [], browserUrls: string[] = []) {
   on('ui.open', (_, e) => {
-    opened.push(e.id)
+    opened.push(e.focus ? e.id + ':focused' : e.id)
     return { value: isPlaced ? { isPlaced: true } : { isPlaced: false, reason: 'headless' } }
   })
   on('ui.scroll', () => ({}))
   on('command.register', () => ({ value: { command: 'namu' } }))
-  on('process.run', (_, e) => {
+  on('process.spawn', async function* (_, e) {
     const title = e.argv[e.argv.length - 1] ?? ''
-    if (e.argv.includes('-c')) browserUrls.push(title)
-    else fetched.push(title)
+    fetched.push(title)
     const body = ARTICLES[title]
     const payload = body === undefined
       ? { message: `나무위키에서 “${title}” 문서를 찾을 수 없습니다.` }
       : { title, url: url(title), body }
-    return {
-      value: {
-        exitCode: 0, stdout: JSON.stringify(payload), stderr: '',
-        isStdoutTruncated: false, isStderrTruncated: false,
-      },
-    }
+    const json = JSON.stringify(payload)
+    yield { stream: 'stdout', text: json.slice(0, 5) }
+    yield { stream: 'stdout', text: json.slice(5) }
+    return { value: { code: 0, signal: null } }
+  })
+  on('process.run', (_, e) => {
+    browserUrls.push(e.argv[e.argv.length - 1] ?? '')
+    return { value: {
+      exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false,
+    } }
   })
 }
 
@@ -178,6 +181,24 @@ test('-p opens the pane', async ($, on) => {
 
   expect((await run($, '-p "서울"')).text).toBe('나무위키 “서울” 문서를 pane에 엽니다.')
   expect(opened).toEqual(['namu'])
+})
+
+test('an empty reader opens with keyboard focus for title entry', async ($, on) => {
+  const opened: string[] = []
+  engine(on, [], true, opened)
+  await run($, '-p')
+  expect(opened).toEqual(['namu:focused'])
+})
+
+test('the reader accepts streamed Korean text larger than 4 MiB', async ($, on) => {
+  const paragraph = '가'.repeat(6000)
+  ARTICLES.대용량 = (paragraph + '\n\n').repeat(240) + '마지막 문장'
+  engine(on, [])
+  const ui = await $.ui.mount(PANE)
+  await ui.input({ key: 'go', text: '대용량', kind: 'submit' })
+  expect(await ui.find({ type: 'Text', text: /^1\/80$/ })).toBeDefined()
+  expect(await ui.find({ key: 'next' })).toBeDefined()
+  await ui.unmount()
 })
 
 test('-p without a surface for the pane prints the article', async ($, on) => {

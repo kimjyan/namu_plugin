@@ -24,17 +24,23 @@ const view = atom({ plugin: 'namu', key: 'view' } as const, {
 
 // Only the latest request may write its result.
 let latest = 0
+// Scroll events report the clamped destination. Let the last rows be seen
+// before another wheel tick at that edge turns the page.
+let edgeDirection = 0
 
 type Fetched = { doc: Doc } | { message: string }
 
 async function fetchDoc($: EngineInterface, title: string): Promise<Fetched> {
   try {
-    const result = await $.process.run([
+    const output = $.process.spawn({ argv: [
       'python3', '-I', $.plugin.root + '/scripts/namu.py', '--json', title,
-    ])
-    if (result.isStdoutTruncated) return { message: '문서가 출력 한도를 초과했습니다.' }
-    if (result.exitCode === 0) {
-      const data = JSON.parse(result.stdout)
+    ] })
+    const chunks: string[] = []
+    for await (const chunk of output) {
+      if (chunk.stream === 'stdout') chunks.push(chunk.text)
+    }
+    if ((await output.result).code === 0) {
+      const data = JSON.parse(chunks.join(''))
       if (typeof data.body === 'string') return { doc: data as Doc }
       if (typeof data.message === 'string') return { message: data.message }
     }
@@ -48,6 +54,7 @@ async function fetchDoc($: EngineInterface, title: string): Promise<Fetched> {
 async function go($: EngineInterface, title: string, mode: 'push' | 'back') {
   const wanted = title.trim()
   if (!wanted) return
+  edgeDirection = 0
   const request = ++latest
   await update($, view, v => ({ ...v, isLoading: true, message: undefined }))
   const fetched = await fetchDoc($, wanted)
@@ -112,6 +119,13 @@ function pages(body: string): PanePage[] {
   return result
 }
 
+// Scrolling redraws the pane for every move. Index an article only once.
+let indexed: { body: string; pages: PanePage[] } | undefined
+function articlePages(doc: Doc) {
+  if (indexed?.body !== doc.body) indexed = { body: doc.body, pages: pages(doc.body) }
+  return indexed.pages
+}
+
 /** The article a namu.wiki link opens, or undefined for any other link. */
 export function articleTitle(href: string): string | undefined {
   const match = ARTICLE.exec(href)
@@ -154,7 +168,7 @@ export const register: Register = on => {
 
     if (inPane) {
       const { isPlaced } = await $.ui
-        .open({ id: PANE, title: '나무위키', focus: true, closeOnEscape: true })
+        .open({ id: PANE, title: '나무위키', ...(!title && { focus: true }) })
         .catch(() => ({ isPlaced: false }))
       if (isPlaced) {
         if (title) void go($, title, 'push').catch(() => undefined)
@@ -176,18 +190,41 @@ export const register: Register = on => {
     }
   })
 
+  on('ui.scroll', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    const direction = Math.sign(e.by)
+    const bottom = Math.max(0, e.contentRows - e.bodyRows)
+    if (e.origin.kind !== 'person' || !direction ||
+        e.offset !== (direction > 0 ? bottom : 0)) {
+      edgeDirection = 0
+      return next(e)
+    }
+    if (bottom > 0 && edgeDirection !== direction) {
+      edgeDirection = direction
+      return next(e)
+    }
+    const current = await read($, view)
+    const page = current.page + direction
+    if (!current.doc || current.showLinks || current.isLoading ||
+        page < 0 || page >= articlePages(current.doc).length) return next(e)
+    edgeDirection = 0
+    await update($, view, v => v.doc?.url === current.doc?.url && v.page === current.page && !v.isLoading && !v.showLinks
+      ? { ...v, page } : v)
+    return next({ ...e, offset: direction > 0 ? 0 : Number.MAX_SAFE_INTEGER })
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const elements = $.ui.resolve(e)
     const { Box, Text, Button, Link, Markdown, Input } = elements
     const v = await read($, view)
     const doc = v.doc
-    const all = doc ? pages(doc.body) : []
+    const all = doc ? articlePages(doc) : []
     const page = Math.min(v.page, Math.max(0, all.length - 1))
     const content = all[page]
     const links = doc && content ? articleLinks(content.links, doc.title) : []
     const back = v.history[v.history.length - 1]
 
     const turn = async (to: number) => {
+      edgeDirection = 0
       await update($, view, s => ({ ...s, page: to }))
       await $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
     }
@@ -202,7 +239,10 @@ export const register: Register = on => {
       } catch { /* Report the same failure if the host rejects the launch. */ }
       await update($, view, s => ({ ...s, message: '브라우저에서 링크를 열 수 없습니다.' }))
     }
-    const toggleLinks = () => update($, view, s => ({ ...s, showLinks: !s.showLinks }))
+    const toggleLinks = () => {
+      edgeDirection = 0
+      return update($, view, s => ({ ...s, showLinks: !s.showLinks }))
+    }
 
     return (
       <Box flexDirection="column">
